@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ConsultorIA — Calculadora de ROI</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/prop-types@15.8.1/prop-types.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/recharts@2.12.7/umd/Recharts.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    :root {
+      --bg-primary:   #ffffff;
+      --bg-secondary: #f7f6f2;
+      --bg-tertiary:  #eeede8;
+      --border-1:     #9b9a96;
+      --border-2:     #c4c3bc;
+      --border-3:     #dddcd6;
+      --text-1:       #1a1a18;
+      --text-2:       #6b6a66;
+      --blue:         #185FA5;
+      --green:        #3B6D11;
+      --orange:       #BA7517;
+      --red:          #A32D2D;
+      --muted:        #888780;
+      --light:        #D3D1C7;
+    }
+
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:var(--bg-tertiary); }
+
+    #loading { display:flex; align-items:center; justify-content:center; height:100vh; flex-direction:column; gap:12px; color:var(--text-2); font-size:14px; }
+    #loading .sp { width:32px; height:32px; border:3px solid var(--border-3); border-top-color:var(--blue); border-radius:50%; animation:spin .8s linear infinite; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+
+    input[type=range]  { accent-color:var(--blue); }
+    input,textarea,select { background:var(--bg-primary); color:var(--text-1); outline:none; font-family:inherit; }
+    input:focus,textarea:focus,select:focus { border-color:var(--blue)!important; box-shadow:0 0 0 3px rgba(24,95,165,.15); }
+
+    #toast-container { position:fixed; bottom:24px; right:24px; z-index:9999; display:flex; flex-direction:column; gap:10px; pointer-events:none; }
+    .toast { padding:12px 18px; border-radius:8px; font-size:13px; font-weight:500; color:#fff; display:flex; align-items:center; gap:8px;
+             pointer-events:auto; animation:slideIn .3s ease; box-shadow:0 4px 16px rgba(0,0,0,.15); max-width:320px; }
+    .toast.success { background:#3B6D11; }
+    .toast.error   { background:#A32D2D; }
+    .toast.info    { background:#185FA5; }
+    @keyframes slideIn { from { transform:translateX(100%); opacity:0; } to { transform:translateX(0); opacity:1; } }
+    @keyframes slideOut { from { transform:translateX(0); opacity:1; } to { transform:translateX(100%); opacity:0; } }
+    .toast.out { animation:slideOut .3s ease forwards; }
+
+    ::-webkit-scrollbar { width:6px; }
+    ::-webkit-scrollbar-track { background:transparent; }
+    ::-webkit-scrollbar-thumb { background:var(--border-3); border-radius:3px; }
+
+    @media print {
+      #root > div > div > div:first-child,
+      #root > div > div > div:nth-child(2) { display:none!important; }
+      body { background:#fff; }
+    }
+  </style>
+</head>
+<body>
+  <div id="loading"><div class="sp"></div><span>Carregando ConsultorIA…</span></div>
+  <div id="toast-container"></div>
+  <div id="root"></div>
+
+  <script>
+    window.onerror = function(msg,src,line){
+      document.getElementById('loading').style.display='none';
+      document.getElementById('root').innerHTML =
+        '<div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:10px;color:#A32D2D;font-size:14px;padding:24px;text-align:center">' +
+        '<strong>Erro ao carregar</strong><span>' + msg + '</span></div>';
+    };
+
+    window.showToast = function(msg, type) {
+      type = type || 'info';
+      var c = document.getElementById('toast-container');
+      var t = document.createElement('div');
+      t.className = 'toast ' + type;
+      t.innerHTML = (type==='success'?'<i class="ti ti-check"></i>':type==='error'?'<i class="ti ti-x"></i>':'<i class="ti ti-info-circle"></i>') + msg;
+      c.appendChild(t);
+      setTimeout(function(){ t.classList.add('out'); setTimeout(function(){ c.removeChild(t); }, 300); }, 4000);
+    };
+  </script>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useMemo, useEffect, useCallback } = React;
+    const { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } = Recharts;
+
+    const C = { blue:'#185FA5', green:'#3B6D11', orange:'#BA7517', red:'#A32D2D', muted:'#888780', light:'#D3D1C7' };
+
+    const fmt  = (n) => Number(n).toLocaleString('pt-BR');
+    const brl  = (n) => 'R$ ' + fmt(Math.round(n));
+    const now  = ()  => new Date().toISOString().split('T')[0];
+
+    const STORAGE_DIAG = 'consultoria_diagnosticos';
+    const STORAGE_CFG  = 'consultoria_emailjs';
+
+    function loadStorage(key, fallback) {
+      try { return JSON.parse(localStorage.getItem(key)) || fallback; }
+      catch { return fallback; }
+    }
+
+    function calcROI(revenue, employees, ticketValue, reworkLevel) {
+      const rf  = reworkLevel / 100;
+      const rev = parseFloat(revenue)    || 0;
+      const emp = parseFloat(employees)  || 0;
+      const cap = (emp || 1) * 160;
+      const lost = (cap * rf / cap) * rev;
+      const rec  = lost * 0.4;
+      const eco  = rec * 12;
+      const custo = eco * 0.15;
+      const roi   = ((eco - custo) / custo) * 100;
+      const back  = custo / (rec || 1);
+      return {
+        hiddenLoss:    Math.round(lost * 100) / 100,
+        recProfit:     Math.round(rec  * 100) / 100,
+        annualSavings: Math.round(eco  * 100) / 100,
+        effGain:       Math.round(Math.min(reworkLevel * 0.8, 100)),
+        roi:           Math.round(roi),
+        payback:       Math.round(back * 10) / 10,
+        curEff:        100 - reworkLevel,
+        projEff:       Math.min(100, (100 - reworkLevel) + reworkLevel * 0.8),
+        curRev:        rev,
+      };
+    }
+
+    function genProjections(r) {
+      const step = r.annualSavings / 12;
+      const labels = ['Atual','Mês 1','Mês 2','Mês 3','Mês 4','Mês 5','Mês 6','Mês 7','Mês 8','Mês 9','Mês 10','Mês 11','Mês 12'];
+      return labels.map((monthName, i) => ({ monthName, current: r.curRev, projected: r.curRev + step * i }));
+    }
+
+    const card = { background:'var(--bg-primary)', border:'0.5px solid var(--border-3)', borderRadius:'12px', padding:'16px' };
+    const tt   = { background:'var(--bg-secondary)', border:'0.5px solid var(--border-3)', borderRadius:'8px' };
+    const inputStyle = { width:'100%', padding:'10px', borderRadius:'6px', border:'0.5px solid var(--border-3)', fontSize:'14px' };
+    const labelStyle = { display:'block', fontSize:'13px', fontWeight:500, marginBottom:'8px', color:'var(--text-1)' };
+
+    function Overlay({ children, onClose }) {
+      return (
+        <div onClick={onClose} style={{ position:'fixed', inset:0, background:'rgba(0,0,0,.5)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:1000, overflowY:'auto' }}>
+          <div onClick={e => e.stopPropagation()}>{children}</div>
+        </div>
+      );
+    }
+
+    function ReportModal({ diag, onClose }) {
+      const r = calcROI(diag.revenue, diag.employees, diag.ticketValue || 2500, diag.inefficiency);
+      const projData = genProjections(r);
+      return (
+        <Overlay onClose={onClose}>
+          <div style={{ maxWidth:'780px', width:'100%', margin:'20px', maxHeight:'90vh', overflowY:'auto', background:'var(--bg-primary)', borderRadius:'16px', border:'0.5px solid var(--border-3)' }}>
+            <div style={{ padding:'28px 32px 20px', borderBottom:'0.5px solid var(--border-3)', display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+              <div>
+                <p style={{ margin:'0 0 4px', fontSize:'12px', color:'var(--text-2)' }}>Diagnóstico Operacional</p>
+                <h2 style={{ margin:0, fontSize:'20px', fontWeight:600, color:'var(--text-1)' }}>{diag.company}</h2>
+                <p style={{ margin:'4px 0 0', fontSize:'13px', color:'var(--text-2)' }}>{diag.date}{diag.name && ' • ' + diag.name}{diag.email && ' • ' + diag.email}</p>
+              </div>
+              <div style={{ display:'flex', gap:'8px' }}>
+                <button onClick={() => window.print()} style={{ padding:'8px 14px', borderRadius:'6px', border:'0.5px solid var(--border-3)', background:'transparent', cursor:'pointer', fontSize:'13px', color:'var(--text-1)', display:'flex', alignItems:'center', gap:'6px' }}>
+                  <i className="ti ti-printer" />PDF
+                </button>
+                <button onClick={onClose} style={{ padding:'8px', borderRadius:'6px', border:'0.5px solid var(--border-3)', background:'transparent', cursor:'pointer', color:'var(--text-2)' }}>
+                  <i className="ti ti-x" />
+                </button>
+              </div>
+            </div>
+            <div style={{ padding:'24px 32px 32px' }}>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'12px', marginBottom:'24px' }}>
+                {[
+                  { label:'Perda Mensal Oculta',   value: brl(r.hiddenLoss),    color: C.red    },
+                  { label:'Lucro Recuperável/mês',  value: brl(r.recProfit),     color: C.green  },
+                  { label:'Economia Anual',         value: brl(r.annualSavings), color: C.green  },
+                  { label:'Ganho de Eficiência',    value: r.effGain + '%',      color: C.green  },
+                  { label:'ROI da Consultoria',     value: r.roi + '%',          color: C.blue   },
+                  { label:'Tempo de Payback',       value: r.payback + ' meses', color: C.orange },
+                ].map(({label,value,color}) => (
+                  <div key={label} style={{ background:'var(--bg-secondary)', borderRadius:'10px', padding:'14px' }}>
+                    <p style={{ margin:'0 0 6px', fontSize:'12px', color:'var(--text-2)' }}>{label}</p>
+                    <p style={{ margin:0, fontSize:'18px', fontWeight:600, color }}>{value}</p>
+                  </div>
+                ))}
+              </div>
+              <div style={{ background:'var(--bg-secondary)', borderRadius:'10px', padding:'16px', marginBottom:'24px' }}>
+                <p style={{ margin:'0 0 12px', fontSize:'13px', fontWeight:600, color:'var(--text-1)' }}>Parâmetros Analisados</p>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:'12px' }}>
+                  {[['Receita Mensal', brl(diag.revenue)], ['Funcionários', diag.employees + ' FTE'], ['Ineficiência', diag.inefficiency + '%']].map(([l,v]) => (
+                    <div key={l}>
+                      <p style={{ margin:'0 0 4px', fontSize:'12px', color:'var(--text-2)' }}>{l}</p>
+                      <p style={{ margin:0, fontSize:'14px', fontWeight:500, color:'var(--text-1)' }}>{v}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={{ ...card, padding:'20px' }}>
+                <p style={{ margin:'0 0 16px', fontSize:'13px', fontWeight:600, color:'var(--text-1)' }}>Projeção de Receita — 12 meses</p>
+                <ResponsiveContainer width="100%" height={220}>
+                  <LineChart data={projData} margin={{ top:5, right:20, bottom:5, left:0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={C.light} />
+                    <XAxis dataKey="monthName" stroke={C.muted} style={{fontSize:'11px'}} angle={-40} textAnchor="end" height={60} />
+                    <YAxis stroke={C.muted} style={{fontSize:'11px'}} tickFormatter={v=>'R$'+(v/1000).toFixed(0)+'k'} />
+                    <Tooltip formatter={v=>'R$ '+fmt(Math.round(v))} contentStyle={tt} />
+                    <Legend wrapperStyle={{fontSize:'12px',paddingTop:'8px'}} />
+                    <Line type="monotone" dataKey="current"   stroke={C.muted}  strokeWidth={2} name="Trajetória atual" dot={false} />
+                    <Line type="monotone" dataKey="projected" stroke={C.green}  strokeWidth={2} name="Com melhorias"   dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        </Overlay>
+      );
+    }
+
+    function SettingsModal({ cfg, onSave, onClose }) {
+      const [form, setForm] = useState({ publicKey:'', serviceId:'', templateId:'', consultorNome:'', ...cfg });
+      const set = k => e => setForm(f => ({...f, [k]:e.target.value}));
+      return (
+        <Overlay onClose={onClose}>
+          <div style={{ maxWidth:'560px', width:'100%', margin:'20px', background:'var(--bg-primary)', borderRadius:'16px', border:'0.5px solid var(--border-3)', maxHeight:'90vh', overflowY:'auto' }}>
+            <div style={{ padding:'28px 32px 0', display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+              <div>
+                <h2 style={{ margin:0, fontSize:'18px', fontWeight:600, color:'var(--text-1)' }}>
+                  <i className="ti ti-mail-cog" style={{ marginRight:'8px', color:C.blue }} />Configurar E-mail
+                </h2>
+                <p style={{ margin:'6px 0 0', fontSize:'13px', color:'var(--text-2)' }}>Integração com EmailJS para envio de relatórios</p>
+              </div>
+              <button onClick={onClose} style={{ padding:'8px', borderRadius:'6px', border:'0.5px solid var(--border-3)', background:'transparent', cursor:'pointer', color:'var(--text-2)' }}>
+                <i className="ti ti-x" />
+              </button>
+            </div>
+            <div style={{ padding:'24px 32px 32px' }}>
+              <div style={{ background:'#EFF6FF', border:'1px solid #BFDBFE', borderRadius:'10px', padding:'16px', marginBottom:'24px' }}>
+                <p style={{ margin:'0 0 8px', fontSize:'13px', fontWeight:600, color:'#1e40af' }}>
+                  <i className="ti ti-info-circle" style={{ marginRight:'6px' }} />Como configurar (gratuito — 200 e-mails/mês)
+                </p>
+                <ol style={{ margin:0, paddingLeft:'18px', fontSize:'12px', color:'#1d4ed8', lineHeight:'1.7' }}>
+                  <li>Acesse <strong>emailjs.com</strong> e crie uma conta gratuita</li>
+                  <li>Em <strong>Email Services</strong>, conecte seu Gmail ou Outlook</li>
+                  <li>Em <strong>Email Templates</strong>, crie um template com as variáveis abaixo</li>
+                  <li>Copie os IDs e cole nos campos abaixo</li>
+                </ol>
+                <div style={{ marginTop:'12px', background:'#dbeafe', borderRadius:'6px', padding:'10px', fontSize:'11px', color:'#1e40af', fontFamily:'monospace', lineHeight:'1.8' }}>
+                  {'To: {{to_email}}'}<br/>
+                  {'Subject: Diagnóstico de ROI — {{company_name}}'}<br/>
+                  {'Olá {{to_name}}, segue o relatório de {{company_name}}.'}<br/>
+                  {'Perda oculta: {{hidden_loss}} | Economia anual: {{annual_savings}}'}<br/>
+                  {'ROI: {{roi}} | Payback: {{payback_months}} | Consultor: {{consultant_name}}'}
+                </div>
+              </div>
+              {[
+                { label:'Seu nome (aparece no e-mail)', key:'consultorNome', ph:'Ex.: João Silva' },
+                { label:'Public Key',  key:'publicKey',  ph:'Ex.: user_aBcDeFgH...' },
+                { label:'Service ID',  key:'serviceId',  ph:'Ex.: service_xxxxxx'   },
+                { label:'Template ID', key:'templateId', ph:'Ex.: template_xxxxxx'  },
+              ].map(({label,key,ph}) => (
+                <div key={key} style={{ marginBottom:'16px' }}>
+                  <label style={labelStyle}>{label}</label>
+                  <input type="text" value={form[key]} onChange={set(key)} placeholder={ph} style={inputStyle} />
+                </div>
+              ))}
+              <div style={{ display:'flex', gap:'12px', marginTop:'8px' }}>
+                <button onClick={() => { onSave(form); onClose(); }}
+                  style={{ flex:1, padding:'12px', background:C.blue, color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer', fontSize:'14px', fontWeight:500 }}>
+                  <i className="ti ti-device-floppy" style={{ marginRight:'8px' }} />Salvar configuração
+                </button>
+                <button onClick={onClose}
+                  style={{ flex:1, padding:'12px', background:'transparent', color:'var(--text-1)', border:'0.5px solid var(--border-3)', borderRadius:'8px', cursor:'pointer', fontSize:'14px' }}>
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </Overlay>
+      );
+    }
+
+    function LeadModal({ results, inputs, emailjsCfg, onSave, onClose }) {
+      const [form,    setForm]    = useState({ name:'', email:'', company:'', phone:'' });
+      const [sending, setSending] = useState(false);
+      const set = k => e => setForm(f => ({...f, [k]:e.target.value}));
+
+      const handleSave = async () => {
+        if (!form.company.trim()) { window.showToast('Informe o nome da empresa.', 'error'); return; }
+        const diag = {
+          id: Date.now(), date: now(),
+          name: form.name, email: form.email, company: form.company, phone: form.phone,
+          revenue: parseFloat(inputs.revenue), employees: parseFloat(inputs.employees),
+          ticketValue: parseFloat(inputs.ticketValue), inefficiency: parseFloat(inputs.reworkLevel),
+          savings: results.annualSavings, status: 'novo',
+        };
+        onSave(diag);
+        window.showToast('Diagnóstico salvo com sucesso!', 'success');
+
+        if (form.email && emailjsCfg && emailjsCfg.publicKey && emailjsCfg.serviceId && emailjsCfg.templateId) {
+          setSending(true);
+          try {
+            emailjs.init(emailjsCfg.publicKey);
+            await emailjs.send(emailjsCfg.serviceId, emailjsCfg.templateId, {
+              to_name: form.name || form.company, to_email: form.email,
+              company_name: form.company, date: diag.date,
+              revenue: brl(diag.revenue), employees: diag.employees + ' funcionários',
+              inefficiency: diag.inefficiency + '%', hidden_loss: brl(results.hiddenLoss),
+              recoverable: brl(results.recProfit) + '/mês', annual_savings: brl(results.annualSavings),
+              eff_gain: results.effGain + '%', roi: results.roi + '%',
+              payback_months: results.payback + ' meses',
+              engagement_cost: brl(results.annualSavings * 0.15),
+              consultant_name: emailjsCfg.consultorNome || 'Consultor',
+            });
+            window.showToast('Relatório enviado para ' + form.email, 'success');
+          } catch(err) {
+            window.showToast('E-mail não enviado: ' + (err.text || err.message || 'erro'), 'error');
+          } finally { setSending(false); }
+        } else if (form.email && (!emailjsCfg || !emailjsCfg.publicKey)) {
+          window.showToast('Configure o EmailJS nas ⚙ Configurações para enviar e-mails.', 'info');
+        }
+        onClose();
+      };
+
+      const hasEmail = emailjsCfg && emailjsCfg.publicKey;
+      return (
+        <Overlay onClose={onClose}>
+          <div style={{ maxWidth:'500px', width:'100%', margin:'20px', background:'var(--bg-primary)', borderRadius:'16px', border:'0.5px solid var(--border-3)' }}>
+            <div style={{ padding:'28px 32px 0' }}>
+              <h2 style={{ margin:'0 0 4px', fontSize:'18px', fontWeight:600, color:'var(--text-1)' }}>
+                <i className="ti ti-file-check" style={{ marginRight:'8px', color:C.blue }} />Salvar Diagnóstico
+              </h2>
+              <p style={{ margin:'0 0 24px', fontSize:'13px', color:'var(--text-2)' }}>
+                {hasEmail ? 'O lead receberá o relatório completo por e-mail.' : 'Preencha os dados do lead para salvar o diagnóstico.'}
+              </p>
+            </div>
+            <div style={{ padding:'0 32px 32px' }}>
+              {[
+                { label:'Nome do Lead',        key:'name',    type:'text',  ph:'Nome completo'         },
+                { label:'E-mail',              key:'email',   type:'email', ph:'lead@empresa.com.br'   },
+                { label:'Empresa',             key:'company', type:'text',  ph:'Nome da empresa *'     },
+                { label:'Telefone (opcional)', key:'phone',   type:'tel',   ph:'+55 (11) 90000-0000'   },
+              ].map(({label,key,type,ph}) => (
+                <div key={key} style={{ marginBottom:'16px' }}>
+                  <label style={labelStyle}>{label}</label>
+                  <input type={type} value={form[key]} onChange={set(key)} placeholder={ph} style={inputStyle} />
+                </div>
+              ))}
+              <div style={{ background:'var(--bg-secondary)', borderRadius:'10px', padding:'14px', marginBottom:'20px' }}>
+                <p style={{ margin:'0 0 10px', fontSize:'12px', fontWeight:600, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'.5px' }}>Resumo</p>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'8px' }}>
+                  {[['Perda oculta/mês',brl(results.hiddenLoss)],['Economia anual',brl(results.annualSavings)],['ROI consultoria',results.roi+'%'],['Payback',results.payback+' meses']].map(([l,v]) => (
+                    <div key={l}>
+                      <span style={{ fontSize:'11px', color:'var(--text-2)' }}>{l}</span>
+                      <p style={{ margin:0, fontSize:'13px', fontWeight:600, color:'var(--text-1)' }}>{v}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display:'flex', gap:'12px' }}>
+                <button onClick={handleSave} disabled={sending}
+                  style={{ flex:1, padding:'12px', background:sending?'#aaa':C.blue, color:'#fff', border:'none', borderRadius:'8px', cursor:sending?'not-allowed':'pointer', fontSize:'14px', fontWeight:500, display:'flex', alignItems:'center', justifyContent:'center', gap:'8px' }}>
+                  {sending
+                    ? <><i className="ti ti-loader-2" style={{ animation:'spin .8s linear infinite' }} />Enviando…</>
+                    : <><i className="ti ti-device-floppy" />{'Salvar' + (hasEmail && form.email ? ' & Enviar E-mail' : '')}</>}
+                </button>
+                <button onClick={onClose} style={{ flex:1, padding:'12px', background:'transparent', color:'var(--text-1)', border:'0.5px solid var(--border-3)', borderRadius:'8px', cursor:'pointer', fontSize:'14px' }}>
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        </Overlay>
+      );
+    }
+
+    function ROICalculator() {
+      const [activeTab,   setActiveTab]   = useState('calculator');
+      const [revenue,     setRevenue]     = useState('250000');
+      const [employees,   setEmployees]   = useState('15');
+      const [ticketValue, setTicketValue] = useState('2500');
+      const [reworkLevel, setReworkLevel] = useState('35');
+      const [diagnostics, setDiagnostics] = useState(() => loadStorage(STORAGE_DIAG, []));
+      const [emailjsCfg,  setEmailjsCfg]  = useState(() => loadStorage(STORAGE_CFG, {}));
+      const [showLead,     setShowLead]     = useState(false);
+      const [showSettings, setShowSettings] = useState(false);
+      const [viewDiag,     setViewDiag]     = useState(null);
+
+      useEffect(() => { localStorage.setItem(STORAGE_DIAG, JSON.stringify(diagnostics)); }, [diagnostics]);
+      useEffect(() => { localStorage.setItem(STORAGE_CFG,  JSON.stringify(emailjsCfg));  }, [emailjsCfg]);
+
+      const results  = useMemo(() => calcROI(revenue, employees, ticketValue, reworkLevel), [revenue, employees, ticketValue, reworkLevel]);
+      const projData = useMemo(() => genProjections(results), [results]);
+      const rl       = parseInt(reworkLevel, 10);
+
+      const saveDiag   = useCallback((d) => setDiagnostics(p => [d, ...p]), []);
+      const deleteDiag = useCallback((id) => {
+        if (confirm('Remover este diagnóstico?')) {
+          setDiagnostics(p => p.filter(d => d.id !== id));
+          window.showToast('Diagnóstico removido.', 'info');
+        }
+      }, []);
+
+      const btnTab = (tab) => ({
+        padding:'8px 16px', borderRadius:'6px', cursor:'pointer', fontSize:'13px', fontWeight:500, color:'var(--text-1)',
+        border: activeTab===tab ? '0.5px solid var(--border-1)' : '0.5px solid var(--border-3)',
+        background: activeTab===tab ? 'var(--bg-secondary)' : 'transparent',
+      });
+
+      const statusColor = (s) => s==='novo'||s==='new' ? C.blue : s==='active' ? C.green : C.orange;
+      const statusLabel = (s) => s==='novo'||s==='new' ? 'Novo' : s==='active' ? 'Ativo' : 'Em Progresso';
+
+      return (
+        <div style={{ background:'var(--bg-tertiary)', minHeight:'100vh', padding:'20px' }}>
+          <div style={{ maxWidth:'1400px', margin:'0 auto' }}>
+
+            {/* Cabeçalho */}
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'32px', flexWrap:'wrap', gap:'16px' }}>
+              <div>
+                <h1 style={{ fontSize:'26px', fontWeight:600, margin:'0 0 4px', color:'var(--text-1)' }}>
+                  <i className="ti ti-chart-bar" style={{ marginRight:'10px', verticalAlign:'middle', color:C.blue }} />ConsultorIA
+                </h1>
+                <p style={{ margin:0, fontSize:'13px', color:'var(--text-2)' }}>Plataforma de Inteligência Operacional &amp; Modelagem de ROI</p>
+              </div>
+              <div style={{ display:'flex', gap:'8px', alignItems:'center', flexWrap:'wrap' }}>
+                <button onClick={()=>setActiveTab('calculator')}  style={btnTab('calculator')}><i className="ti ti-calculator" style={{marginRight:'6px'}} />Calculadora</button>
+                <button onClick={()=>setActiveTab('diagnostics')} style={btnTab('diagnostics')}>
+                  <i className="ti ti-history" style={{marginRight:'6px'}} />Histórico
+                  {diagnostics.length > 0 && <span style={{ marginLeft:'6px', background:C.blue, color:'#fff', borderRadius:'10px', padding:'1px 7px', fontSize:'11px' }}>{diagnostics.length}</span>}
+                </button>
+                <button onClick={()=>setActiveTab('evolution')} style={btnTab('evolution')}><i className="ti ti-trending-up" style={{marginRight:'6px'}} />Evolução</button>
+                <button onClick={()=>setShowSettings(true)} title="Configurações de e-mail"
+                  style={{ padding:'8px 12px', borderRadius:'6px', border:'0.5px solid var(--border-3)', background:'transparent', cursor:'pointer', color:emailjsCfg.publicKey?C.green:'var(--text-2)', fontSize:'18px' }}>
+                  <i className="ti ti-settings" />
+                  {emailjsCfg.publicKey && <i className="ti ti-circle-check" style={{ fontSize:'12px', marginLeft:'4px', verticalAlign:'middle' }} />}
+                </button>
+              </div>
+            </div>
+
+            {/* ABA: CALCULADORA */}
+            {activeTab === 'calculator' && (
+              <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) minmax(0,1.5fr)', gap:'24px' }}>
+                <div>
+                  <div style={{ ...card, padding:'24px', marginBottom:'20px' }}>
+                    <h2 style={{ fontSize:'15px', fontWeight:600, margin:'0 0 20px', color:'var(--text-1)' }}>
+                      <i className="ti ti-settings-2" style={{ marginRight:'8px', color:C.blue }} />Parâmetros do Negócio
+                    </h2>
+                    {[
+                      { label:'Receita Mensal',     val:revenue,     set:setRevenue,     hint:'R$ '+fmt(parseFloat(revenue)||0) },
+                      { label:'Nº de Funcionários', val:employees,   set:setEmployees,   hint:'FTE total' },
+                      { label:'Ticket Médio',       val:ticketValue, set:setTicketValue, hint:'Valor médio por transação' },
+                    ].map(({label,val,set,hint}) => (
+                      <div key={label} style={{ marginBottom:'18px' }}>
+                        <label style={labelStyle}>{label}</label>
+                        <input type="number" value={val} onChange={e=>set(e.target.value)} style={inputStyle} />
+                        <p style={{ margin:'5px 0 0', fontSize:'12px', color:'var(--text-2)' }}>{hint}</p>
+                      </div>
+                    ))}
+                    <div>
+                      <label style={labelStyle}>{'Ineficiência Operacional: ' + reworkLevel + '%'}</label>
+                      <input type="range" min="0" max="100" value={reworkLevel} step="1" onChange={e=>setReworkLevel(e.target.value)} style={{ width:'100%', cursor:'pointer', marginBottom:'6px' }} />
+                      <p style={{ margin:0, fontSize:'12px', color:'var(--text-2)' }}>
+                        {rl<20?'Altamente eficiente':rl<40?'Boa eficiência':rl<60?'Ineficiência moderada':'Alta ineficiência'}
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'10px', marginBottom:'16px' }}>
+                    {[
+                      { label:'Eficiência Atual',     value:results.curEff+'%',                  color:'var(--text-1)' },
+                      { label:'Eficiência Projetada', value:Math.round(results.projEff)+'%',      color:C.green  },
+                      { label:'Ganho de Eficiência',  value:results.effGain+'%',                  color:C.green  },
+                      { label:'Tempo de Payback',     value:results.payback+' meses',             color:C.orange },
+                    ].map(({label,value,color}) => (
+                      <div key={label} style={{ background:'var(--bg-secondary)', borderRadius:'8px', padding:'14px', border:'0.5px solid var(--border-3)' }}>
+                        <p style={{ margin:'0 0 6px', fontSize:'11px', color:'var(--text-2)' }}>{label}</p>
+                        <p style={{ margin:0, fontSize:'20px', fontWeight:600, color }}>{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <button onClick={()=>setShowLead(true)}
+                    style={{ width:'100%', padding:'13px', background:C.blue, color:'#fff', border:'none', borderRadius:'8px', cursor:'pointer', fontSize:'14px', fontWeight:600, display:'flex', alignItems:'center', justifyContent:'center', gap:'8px' }}>
+                    <i className="ti ti-device-floppy" />Salvar Diagnóstico
+                    {emailjsCfg.publicKey && <span style={{ fontSize:'11px', opacity:.8 }}>(+ enviar e-mail)</span>}
+                  </button>
+                </div>
+
+                <div>
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:'12px', marginBottom:'20px' }}>
+                    {[
+                      { label:'Perda Mensal Oculta',   value:brl(results.hiddenLoss),   color:C.red   },
+                      { label:'Lucro Recuperável/mês',  value:brl(results.recProfit),    color:C.green },
+                      { label:'Economia Anual',         value:brl(results.annualSavings),color:C.green },
+                    ].map(({label,value,color}) => (
+                      <div key={label} style={card}>
+                        <p style={{ margin:'0 0 6px', fontSize:'12px', color:'var(--text-2)' }}>{label}</p>
+                        <p style={{ margin:0, fontSize:'19px', fontWeight:600, color }}>{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ ...card, padding:'20px', marginBottom:'20px' }}>
+                    <p style={{ margin:'0 0 16px', fontSize:'14px', fontWeight:600, color:'var(--text-1)' }}>
+                      <i className="ti ti-chart-line" style={{ marginRight:'8px', color:C.blue }} />Projeção de Receita — 12 meses
+                    </p>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <LineChart data={projData} margin={{ top:5, right:20, bottom:5, left:0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={C.light} />
+                        <XAxis dataKey="monthName" stroke={C.muted} style={{fontSize:'11px'}} angle={-40} textAnchor="end" height={70} />
+                        <YAxis stroke={C.muted} style={{fontSize:'11px'}} tickFormatter={v=>'R$'+(v/1000).toFixed(0)+'k'} />
+                        <Tooltip formatter={v=>'R$ '+fmt(Math.round(v))} contentStyle={tt} />
+                        <Legend wrapperStyle={{fontSize:'12px',paddingTop:'12px'}} />
+                        <Line type="monotone" dataKey="current"   stroke={C.muted}  strokeWidth={2} name="Trajetória atual" dot={false} />
+                        <Line type="monotone" dataKey="projected" stroke={C.green}  strokeWidth={2} name="Com melhorias"   dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div style={{ ...card, border:'2px solid '+C.blue, padding:'20px' }}>
+                    <p style={{ margin:'0 0 16px', fontSize:'14px', fontWeight:600, color:'var(--text-1)' }}>
+                      <i className="ti ti-briefcase" style={{ marginRight:'8px', color:C.blue }} />Valor do Engajamento
+                    </p>
+                    <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'16px' }}>
+                      <div>
+                        <p style={{ margin:'0 0 4px', fontSize:'12px', color:'var(--text-2)' }}>Investimento Estimado</p>
+                        <p style={{ margin:0, fontSize:'18px', fontWeight:600, color:C.blue }}>{brl(results.annualSavings * 0.15)}</p>
+                      </div>
+                      <div>
+                        <p style={{ margin:'0 0 4px', fontSize:'12px', color:'var(--text-2)' }}>ROI no 1º Ano</p>
+                        <p style={{ margin:0, fontSize:'18px', fontWeight:600, color:C.green }}>{results.roi + '%'}</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ABA: HISTÓRICO */}
+            {activeTab === 'diagnostics' && (
+              <div>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'20px' }}>
+                  <h2 style={{ fontSize:'17px', fontWeight:600, margin:0, color:'var(--text-1)' }}>
+                    <i className="ti ti-history" style={{ marginRight:'8px', color:C.blue }} />Histórico de Diagnósticos
+                  </h2>
+                  <span style={{ fontSize:'13px', color:'var(--text-2)' }}>{diagnostics.length} registro{diagnostics.length!==1?'s':''} salvos</span>
+                </div>
+                {diagnostics.length === 0 ? (
+                  <div style={{ ...card, padding:'48px', textAlign:'center' }}>
+                    <i className="ti ti-file-off" style={{ fontSize:'40px', color:'var(--border-3)', display:'block', marginBottom:'12px' }} />
+                    <p style={{ margin:0, fontSize:'14px', color:'var(--text-2)' }}>Nenhum diagnóstico salvo ainda.</p>
+                    <p style={{ margin:'6px 0 0', fontSize:'13px', color:'var(--text-2)' }}>Acesse a aba <strong>Calculadora</strong> e clique em "Salvar Diagnóstico".</p>
+                  </div>
+                ) : (
+                  <div style={{ display:'grid', gap:'12px' }}>
+                    {diagnostics.map(d => (
+                      <div key={d.id} style={{ ...card, padding:'20px' }}
+                        onMouseEnter={e=>{e.currentTarget.style.borderColor='var(--border-2)';e.currentTarget.style.background='var(--bg-secondary)';}}
+                        onMouseLeave={e=>{e.currentTarget.style.borderColor='var(--border-3)';e.currentTarget.style.background='var(--bg-primary)';}}>
+                        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'start', gap:'16px' }}>
+                          <div style={{ flex:1 }}>
+                            <div style={{ display:'flex', alignItems:'center', gap:'10px', marginBottom:'6px' }}>
+                              <h3 style={{ margin:0, fontSize:'15px', fontWeight:600, color:'var(--text-1)' }}>{d.company}</h3>
+                              <span style={{ padding:'3px 9px', borderRadius:'6px', fontSize:'11px', fontWeight:600, background:statusColor(d.status)+'20', color:statusColor(d.status) }}>{statusLabel(d.status)}</span>
+                            </div>
+                            <p style={{ margin:'0 0 14px', fontSize:'12px', color:'var(--text-2)' }}>
+                              {d.date}{d.name&&' • '+d.name}{d.email&&' • '+d.email}{' • '+d.employees+' funcionários • R$ '+fmt(d.revenue)}
+                            </p>
+                            <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:'12px' }}>
+                              {[
+                                ['Ineficiência',   d.inefficiency+'%',        'var(--text-1)'],
+                                ['Economia Anual', brl(d.savings),             C.green],
+                                ['ROI',            calcROI(d.revenue,d.employees,d.ticketValue||2500,d.inefficiency).roi+'%', C.blue],
+                                ['Payback',        calcROI(d.revenue,d.employees,d.ticketValue||2500,d.inefficiency).payback+' meses', C.orange],
+                              ].map(([l,v,color]) => (
+                                <div key={l}>
+                                  <p style={{ margin:'0 0 3px', fontSize:'11px', color:'var(--text-2)' }}>{l}</p>
+                                  <p style={{ margin:0, fontSize:'15px', fontWeight:600, color }}>{v}</p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          <div style={{ display:'flex', flexDirection:'column', gap:'8px' }}>
+                            <button onClick={()=>setViewDiag(d)} style={{ padding:'7px 14px', borderRadius:'6px', border:'0.5px solid var(--border-3)', background:'transparent', cursor:'pointer', fontSize:'12px', color:'var(--text-1)', whiteSpace:'nowrap', display:'flex', alignItems:'center', gap:'6px' }}>
+                              <i className="ti ti-eye" />Ver relatório
+                            </button>
+                            <button onClick={()=>deleteDiag(d.id)} style={{ padding:'7px 14px', borderRadius:'6px', border:'0.5px solid #fee2e2', background:'transparent', cursor:'pointer', fontSize:'12px', color:C.red, whiteSpace:'nowrap', display:'flex', alignItems:'center', gap:'6px' }}>
+                              <i className="ti ti-trash" />Remover
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ABA: EVOLUÇÃO */}
+            {activeTab === 'evolution' && (
+              <div>
+                <h2 style={{ fontSize:'17px', fontWeight:600, margin:'0 0 20px', color:'var(--text-1)' }}>
+                  <i className="ti ti-trending-up" style={{ marginRight:'8px', color:C.blue }} />Evolução Operacional de Clientes
+                </h2>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'24px', marginBottom:'24px' }}>
+                  <div style={{ ...card, padding:'20px' }}>
+                    <p style={{ margin:'0 0 16px', fontSize:'14px', fontWeight:600, color:'var(--text-1)' }}><i className="ti ti-chart-line" style={{ marginRight:'8px' }} />Progressão de Eficiência</p>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <LineChart data={[{month:'Início',TechCorp:58,OptiFlow:62},{month:'Mês 3',TechCorp:72,OptiFlow:75},{month:'Mês 6',TechCorp:85,OptiFlow:88},{month:'Mês 9',TechCorp:91,OptiFlow:93},{month:'Atual',TechCorp:95,OptiFlow:96}]}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={C.light} />
+                        <XAxis dataKey="month" stroke={C.muted} style={{fontSize:'12px'}} />
+                        <YAxis stroke={C.muted} style={{fontSize:'12px'}} />
+                        <Tooltip formatter={v=>v+'%'} contentStyle={tt} />
+                        <Legend wrapperStyle={{fontSize:'12px',paddingTop:'12px'}} />
+                        <Line type="monotone" dataKey="TechCorp" stroke={C.blue}  strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="OptiFlow" stroke={C.green} strokeWidth={2} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div style={{ ...card, padding:'20px' }}>
+                    <p style={{ margin:'0 0 16px', fontSize:'14px', fontWeight:600, color:'var(--text-1)' }}><i className="ti ti-chart-bar" style={{ marginRight:'8px' }} />Economia Cumulativa</p>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <BarChart data={[{month:'Mês 1',TechCorp:7500,OptiFlow:5200},{month:'Mês 3',TechCorp:22500,OptiFlow:15600},{month:'Mês 6',TechCorp:45000,OptiFlow:31200},{month:'Mês 9',TechCorp:67500,OptiFlow:46800},{month:'Atual',TechCorp:89500,OptiFlow:62400}]}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={C.light} />
+                        <XAxis dataKey="month" stroke={C.muted} style={{fontSize:'12px'}} />
+                        <YAxis stroke={C.muted} style={{fontSize:'12px'}} tickFormatter={v=>'R$'+(v/1000).toFixed(0)+'k'} />
+                        <Tooltip formatter={v=>'R$ '+fmt(Math.round(v))} contentStyle={tt} />
+                        <Legend wrapperStyle={{fontSize:'12px',paddingTop:'12px'}} />
+                        <Bar dataKey="TechCorp" fill={C.blue}  radius={[4,4,0,0]} />
+                        <Bar dataKey="OptiFlow" fill={C.green} radius={[4,4,0,0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+                <div style={{ ...card, padding:'20px' }}>
+                  <p style={{ margin:'0 0 16px', fontSize:'14px', fontWeight:600, color:'var(--text-1)' }}><i className="ti ti-list-check" style={{ marginRight:'8px' }} />Resumo de Desempenho da Carteira</p>
+                  <div style={{ display:'grid', gridTemplateColumns:'repeat(6,1fr)', gap:'12px' }}>
+                    {[
+                      {label:'Clientes Ativos',           value:'12',        color:'var(--text-1)'},
+                      {label:'Ganho Médio de Eficiência', value:'+32%',       color:C.green},
+                      {label:'Economia Total',             value:'R$ 1,2M',   color:C.green},
+                      {label:'Payback Médio',              value:'5,2 meses', color:C.orange},
+                      {label:'Taxa de Sucesso',            value:'94%',       color:C.green},
+                      {label:'Retenção de Clientes',       value:'87%',       color:C.green},
+                    ].map(({label,value,color}) => (
+                      <div key={label} style={{ background:'var(--bg-secondary)', padding:'14px', borderRadius:'8px' }}>
+                        <p style={{ margin:'0 0 6px', fontSize:'11px', color:'var(--text-2)' }}>{label}</p>
+                        <p style={{ margin:0, fontSize:'17px', fontWeight:600, color }}>{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+          </div>
+
+          {showLead     && <LeadModal results={results} inputs={{revenue,employees,ticketValue,reworkLevel}} emailjsCfg={emailjsCfg} onSave={saveDiag} onClose={()=>setShowLead(false)} />}
+          {showSettings && <SettingsModal cfg={emailjsCfg} onSave={cfg=>{setEmailjsCfg(cfg);window.showToast('Configurações salvas!','success');}} onClose={()=>setShowSettings(false)} />}
+          {viewDiag     && <ReportModal diag={viewDiag} onClose={()=>setViewDiag(null)} />}
+        </div>
+      );
+    }
+
+    document.getElementById('loading').style.display = 'none';
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<ROICalculator />);
+  </script>
+</body>
+</html>
