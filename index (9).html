@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bússola Diária — Matriz de Eisenhower</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --primary: #185FA5;
+      --success: #3B6D11;
+      --warning: #BA7517;
+      --danger: #A32D2D;
+      --bg-light: #f8f7f3;
+      --bg-white: #ffffff;
+      --text-dark: #1a1a18;
+      --text-gray: #6b6a66;
+      --border: #dddcd6;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg-light);
+      color: var(--text-dark);
+    }
+
+    #loading {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid var(--border);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .toast-container {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .toast {
+      padding: 14px 20px;
+      border-radius: 8px;
+      color: white;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      font-weight: 500;
+      animation: slideIn 0.3s ease;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      max-width: 350px;
+    }
+
+    .toast.success { background: var(--success); }
+    .toast.error { background: var(--danger); }
+    .toast.info { background: var(--primary); }
+
+    @keyframes slideIn {
+      from { transform: translateX(120%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+
+    input, button, select, textarea {
+      font-family: inherit;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 14px;
+      color: var(--text-dark);
+      background: var(--bg-white);
+    }
+
+    button {
+      cursor: pointer;
+      transition: all 0.2s ease;
+      font-weight: 500;
+    }
+
+    input:focus, button:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(24, 95, 165, 0.1);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: white;
+      border: none;
+    }
+
+    .btn-primary:hover { background: #1450a0; }
+
+    .btn-secondary {
+      background: var(--bg-white);
+      border: 1px solid var(--border);
+      color: var(--text-dark);
+    }
+
+    .btn-secondary:hover { background: var(--bg-light); }
+
+    .btn-sm { padding: 6px 12px; font-size: 13px; }
+
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    .grid { display: grid; gap: 20px; }
+    .grid-4 { grid-template-columns: repeat(4, 1fr); }
+
+    .card {
+      background: var(--bg-white);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 24px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+
+    .card h3 {
+      margin: 0 0 16px;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-dark);
+    }
+
+    .modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0,0,0,0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+
+    .modal {
+      background: var(--bg-white);
+      border-radius: 12px;
+      padding: 32px;
+      max-width: 500px;
+      width: 90%;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+    }
+
+    .modal h2 {
+      margin: 0 0 24px;
+      font-size: 20px;
+      color: var(--text-dark);
+    }
+
+    .form-group {
+      margin-bottom: 16px;
+    }
+
+    .form-group label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-dark);
+    }
+
+    .form-group input, .form-group select, .form-group textarea {
+      width: 100%;
+    }
+
+    .slider-group {
+      margin-bottom: 20px;
+    }
+
+    .slider-labels {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--text-gray);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--border);
+      outline: none;
+      -webkit-appearance: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--primary);
+      cursor: pointer;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--primary);
+      cursor: pointer;
+      border: none;
+    }
+
+    .quadrant-box {
+      padding: 20px;
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      min-height: 300px;
+      background: var(--bg-light);
+    }
+
+    .quadrant-box.q1 { border-color: var(--danger); background: rgba(163, 45, 45, 0.05); }
+    .quadrant-box.q2 { border-color: var(--success); background: rgba(59, 109, 17, 0.05); }
+    .quadrant-box.q3 { border-color: var(--warning); background: rgba(186, 117, 23, 0.05); }
+    .quadrant-box.q4 { border-color: #999; background: rgba(200, 200, 200, 0.05); }
+
+    .quadrant-title {
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid;
+    }
+
+    .quadrant-box.q1 .quadrant-title { color: var(--danger); border-color: var(--danger); }
+    .quadrant-box.q2 .quadrant-title { color: var(--success); border-color: var(--success); }
+    .quadrant-box.q3 .quadrant-title { color: var(--warning); border-color: var(--warning); }
+    .quadrant-box.q4 .quadrant-title { color: #666; border-color: #999; }
+
+    .task-item {
+      background: var(--bg-white);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      margin-bottom: 10px;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: start;
+      gap: 8px;
+    }
+
+    .task-item.completed {
+      opacity: 0.6;
+      text-decoration: line-through;
+    }
+
+    .task-content {
+      flex: 1;
+    }
+
+    .task-title {
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: var(--text-dark);
+    }
+
+    .task-assessment {
+      font-size: 12px;
+      color: var(--text-gray);
+      background: var(--bg-light);
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 3px;
+      margin-top: 4px;
+    }
+
+    .task-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .task-actions button {
+      padding: 4px 8px;
+      font-size: 12px;
+      border: none;
+      background: var(--bg-light);
+      cursor: pointer;
+      border-radius: 4px;
+    }
+
+    .task-actions button:hover {
+      background: var(--border);
+    }
+
+    @media (max-width: 1024px) {
+      .grid-4 { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    @media (max-width: 640px) {
+      .container { padding: 12px; }
+      .card { padding: 16px; }
+      .modal { padding: 20px; }
+      .grid-4 { grid-template-columns: 1fr; }
+    }
+
+    .header {
+      background: var(--bg-white);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .header-title {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .user-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 14px;
+    }
+
+    .avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: white;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .stat-card {
+      background: var(--bg-white);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      text-align: center;
+    }
+
+    .stat-value {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--primary);
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--text-gray);
+      margin-top: 4px;
+    }
+
+    .assessment-options {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .assessment-btn {
+      flex: 1;
+      padding: 8px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-light);
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .assessment-btn.selected {
+      background: var(--primary);
+      color: white;
+      border-color: var(--primary);
+    }
+
+    .assessment-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .btn-add-task {
+      padding: 10px 16px;
+      background: var(--primary);
+      color: white;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-add-task:hover {
+      background: #1450a0;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">
+    <div class="spinner"></div>
+    <span>Carregando Bússola Diária...</span>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback } = React;
+
+    // ===== CONFIGURAÇÃO SUPABASE COM SUAS CHAVES =====
+    const SUPABASE_URL = "https://bomcrwxiykbzyediscvy.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_Ddr_c841hxZDl5ZfqlSmuw_-sZsNqPy";
+
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    // ===== FUNÇÕES GLOBAIS =====
+    const showToast = (message, type = 'info') => {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      toast.innerHTML = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => container.removeChild(toast), 300);
+      }, 4000);
+    };
+
+    const formatCPF = (cpf) => {
+      if (!cpf) return '';
+      return cpf.replace(/\D/g, '').replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+    };
+
+    const getInitials = (name) => {
+      return name ? name.split(' ').map(n => n[0]).join('').toUpperCase() : 'U';
+    };
+
+    // ===== COMPONENTE PRINCIPAL =====
+    function BussolaApp() {
+      const [user, setUser] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [tasks, setTasks] = useState([]);
+      const [showAddTask, setShowAddTask] = useState(false);
+      const [showLogin, setShowLogin] = useState(true);
+
+      const [newTask, setNewTask] = useState({
+        title: '',
+        description: '',
+        urgency: 5,
+        importance: 5,
+        self_assessment: ''
+      });
+
+      // ===== EFFECTS =====
+      useEffect(() => {
+        const checkSession = async () => {
+          const { data } = await supabase.auth.getSession();
+          if (data?.session) {
+            setUser(data.session.user);
+            setShowLogin(false);
+            await loadTasks(data.session.user.id);
+          }
+          setLoading(false);
+          document.getElementById('loading').style.display = 'none';
+        };
+
+        checkSession();
+
+        const { data: { subscription } } = supabase.auth.onAuthStateChange(
+          async (event, session) => {
+            if (session?.user) {
+              setUser(session.user);
+              setShowLogin(false);
+              await loadTasks(session.user.id);
+            } else {
+              setUser(null);
+              setShowLogin(true);
+              setTasks([]);
+            }
+          }
+        );
+
+        return () => subscription?.unsubscribe();
+      }, []);
+
+      // Carregar tarefas
+      const loadTasks = async (userId) => {
+        try {
+          const { data, error } = await supabase
+            .from('tasks')
+            .select('*')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false });
+
+          if (error) throw error;
+          setTasks(data || []);
+        } catch (error) {
+          console.error('Erro ao carregar tarefas:', error);
+          showToast('Erro ao carregar tarefas', 'error');
+        }
+      };
+
+      // Adicionar tarefa
+      const handleAddTask = async () => {
+        if (!newTask.title.trim()) {
+          showToast('Informe o título da tarefa', 'error');
+          return;
+        }
+
+        if (!newTask.self_assessment) {
+          showToast('Selecione sua autoavaliação', 'error');
+          return;
+        }
+
+        try {
+          const { data, error } = await supabase
+            .from('tasks')
+            .insert([
+              {
+                user_id: user.id,
+                title: newTask.title,
+                description: newTask.description,
+                urgency: parseInt(newTask.urgency),
+                importance: parseInt(newTask.importance),
+                self_assessment: newTask.self_assessment,
+                status: 'pending',
+                session_date: new Date().toISOString().split('T')[0]
+              }
+            ])
+            .select();
+
+          if (error) throw error;
+
+          setTasks([...data, ...tasks]);
+          setNewTask({ title: '', description: '', urgency: 5, importance: 5, self_assessment: '' });
+          setShowAddTask(false);
+          showToast('✅ Tarefa adicionada!', 'success');
+        } catch (error) {
+          console.error('Erro ao adicionar tarefa:', error);
+          showToast('Erro ao adicionar tarefa', 'error');
+        }
+      };
+
+      // Atualizar status
+      const updateTaskStatus = async (taskId, newStatus) => {
+        try {
+          const { error } = await supabase
+            .from('tasks')
+            .update({ status: newStatus, updated_at: new Date().toISOString() })
+            .eq('id', taskId);
+
+          if (error) throw error;
+
+          setTasks(tasks.map(t => t.id === taskId ? { ...t, status: newStatus } : t));
+          showToast('Tarefa atualizada!', 'success');
+        } catch (error) {
+          console.error('Erro ao atualizar tarefa:', error);
+          showToast('Erro ao atualizar tarefa', 'error');
+        }
+      };
+
+      // Deletar tarefa
+      const deleteTask = async (taskId) => {
+        if (confirm('Tem certeza que deseja remover esta tarefa?')) {
+          try {
+            const { error } = await supabase
+              .from('tasks')
+              .delete()
+              .eq('id', taskId);
+
+            if (error) throw error;
+
+            setTasks(tasks.filter(t => t.id !== taskId));
+            showToast('Tarefa removida', 'success');
+          } catch (error) {
+            console.error('Erro ao deletar tarefa:', error);
+            showToast('Erro ao deletar tarefa', 'error');
+          }
+        }
+      };
+
+      // Logout
+      const handleLogout = async () => {
+        await supabase.auth.signOut();
+        setUser(null);
+        setShowLogin(true);
+      };
+
+      // ===== RENDERIZAÇÃO =====
+      if (loading) return null;
+
+      return (
+        <div>
+          {showLogin ? (
+            <LoginRegister onSuccess={() => setShowLogin(false)} />
+          ) : (
+            <>
+              {/* Header */}
+              <div className="header">
+                <div className="header-title">
+                  <i className="ti ti-compass-2" style={{ fontSize: '24px', color: 'var(--primary)' }} />
+                  Bússola Diária
+                </div>
+                <div className="user-info">
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontWeight: 600 }}>{user?.user_metadata?.name || 'Usuário'}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-gray)' }}>
+                      {formatCPF(user?.user_metadata?.cpf)}
+                    </div>
+                  </div>
+                  <div className="avatar">{getInitials(user?.user_metadata?.name)}</div>
+                  <button className="btn-secondary btn-sm" onClick={handleLogout}>
+                    Sair
+                  </button>
+                </div>
+              </div>
+
+              {/* Container */}
+              <div className="container">
+                {/* Estatísticas */}
+                <div className="stats-grid">
+                  <div className="stat-card">
+                    <div className="stat-value">{tasks.length}</div>
+                    <div className="stat-label">Total de tarefas</div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-value" style={{ color: 'var(--success)' }}>
+                      {tasks.filter(t => t.status === 'completed').length}
+                    </div>
+                    <div className="stat-label">Concluídas</div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-value" style={{ color: 'var(--warning)' }}>
+                      {tasks.filter(t => t.quadrant === 'Q1').length}
+                    </div>
+                    <div className="stat-label">Q1 - Urgente</div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-value" style={{ color: 'var(--primary)' }}>
+                      {tasks.filter(t => t.quadrant === 'Q2').length}
+                    </div>
+                    <div className="stat-label">Q2 - Importante</div>
+                  </div>
+                </div>
+
+                {/* Botão Adicionar */}
+                <div style={{ marginBottom: '24px' }}>
+                  <button className="btn-add-task" onClick={() => setShowAddTask(true)}>
+                    <i className="ti ti-plus" /> Adicionar Tarefa
+                  </button>
+                </div>
+
+                {/* Matriz */}
+                <div className="grid grid-4">
+                  {/* Q1 */}
+                  <div className="quadrant-box q1">
+                    <div className="quadrant-title">
+                      <i className="ti ti-alert-circle" style={{ marginRight: '6px' }} />
+                      Q1: Urgente + Importante
+                    </div>
+                    <div className="quadrant-title" style={{ fontSize: '11px', fontWeight: 400, border: 'none', padding: '0', marginBottom: '12px' }}>
+                      FAZER AGORA
+                    </div>
+                    {tasks.filter(t => t.quadrant === 'Q1').map(task => (
+                      <TaskItem key={task.id} task={task} onStatusChange={updateTaskStatus} onDelete={deleteTask} />
+                    ))}
+                  </div>
+
+                  {/* Q2 */}
+                  <div className="quadrant-box q2">
+                    <div className="quadrant-title">
+                      <i className="ti ti-stars" style={{ marginRight: '6px' }} />
+                      Q2: Não Urgente + Importante
+                    </div>
+                    <div className="quadrant-title" style={{ fontSize: '11px', fontWeight: 400, border: 'none', padding: '0', marginBottom: '12px' }}>
+                      AGENDAR
+                    </div>
+                    {tasks.filter(t => t.quadrant === 'Q2').map(task => (
+                      <TaskItem key={task.id} task={task} onStatusChange={updateTaskStatus} onDelete={deleteTask} />
+                    ))}
+                  </div>
+
+                  {/* Q3 */}
+                  <div className="quadrant-box q3">
+                    <div className="quadrant-title">
+                      <i className="ti ti-clock-exclamation" style={{ marginRight: '6px' }} />
+                      Q3: Urgente + Não Importante
+                    </div>
+                    <div className="quadrant-title" style={{ fontSize: '11px', fontWeight: 400, border: 'none', padding: '0', marginBottom: '12px' }}>
+                      DELEGAR
+                    </div>
+                    {tasks.filter(t => t.quadrant === 'Q3').map(task => (
+                      <TaskItem key={task.id} task={task} onStatusChange={updateTaskStatus} onDelete={deleteTask} />
+                    ))}
+                  </div>
+
+                  {/* Q4 */}
+                  <div className="quadrant-box q4">
+                    <div className="quadrant-title">
+                      <i className="ti ti-trash" style={{ marginRight: '6px' }} />
+                      Q4: Não Urgente + Não Importante
+                    </div>
+                    <div className="quadrant-title" style={{ fontSize: '11px', fontWeight: 400, border: 'none', padding: '0', marginBottom: '12px' }}>
+                      ELIMINAR
+                    </div>
+                    {tasks.filter(t => t.quadrant === 'Q4').map(task => (
+                      <TaskItem key={task.id} task={task} onStatusChange={updateTaskStatus} onDelete={deleteTask} />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal */}
+              {showAddTask && (
+                <AddTaskModal task={newTask} onTaskChange={setNewTask} onAdd={handleAddTask} onClose={() => setShowAddTask(false)} />
+              )}
+            </>
+          )}
+        </div>
+      );
+    }
+
+    // ===== COMPONENTE: TASK ITEM =====
+    function TaskItem({ task, onStatusChange, onDelete }) {
+      return (
+        <div className={`task-item ${task.status === 'completed' ? 'completed' : ''}`}>
+          <div className="task-content">
+            <div className="task-title">{task.title}</div>
+            {task.description && (
+              <div style={{ fontSize: '12px', color: 'var(--text-gray)', marginBottom: '4px' }}>
+                {task.description}
+              </div>
+            )}
+            <div className="task-assessment">{task.self_assessment}</div>
+          </div>
+          <div className="task-actions">
+            {task.status !== 'completed' && (
+              <button onClick={() => onStatusChange(task.id, 'completed')}>
+                ✓ Feito
+              </button>
+            )}
+            <button onClick={() => onDelete(task.id)}>
+              🗑️ Del
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ===== COMPONENTE: MODAL ADICIONAR TAREFA =====
+    function AddTaskModal({ task, onTaskChange, onAdd, onClose }) {
+      return (
+        <div className="modal-overlay" onClick={onClose}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <h2>
+              <i className="ti ti-plus" style={{ marginRight: '8px' }} />
+              Adicionar Tarefa
+            </h2>
+
+            <div className="form-group">
+              <label>Título da Tarefa *</label>
+              <input
+                type="text"
+                value={task.title}
+                onChange={e => onTaskChange({ ...task, title: e.target.value })}
+                placeholder="Ex: Enviar relatório ao cliente"
+              />
+            </div>
+
+            <div className="form-group">
+              <label>Descrição (opcional)</label>
+              <textarea
+                rows="2"
+                value={task.description}
+                onChange={e => onTaskChange({ ...task, description: e.target.value })}
+                placeholder="Detalhes adicionais..."
+              />
+            </div>
+
+            <div className="slider-group">
+              <div className="slider-labels">
+                <span>Urgência</span>
+                <span>{task.urgency}/10</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="10"
+                value={task.urgency}
+                onChange={e => onTaskChange({ ...task, urgency: e.target.value })}
+              />
+            </div>
+
+            <div className="slider-group">
+              <div className="slider-labels">
+                <span>Importância</span>
+                <span>{task.importance}/10</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="10"
+                value={task.importance}
+                onChange={e => onTaskChange({ ...task, importance: e.target.value })}
+              />
+            </div>
+
+            <div className="form-group">
+              <label>Como você se sente sobre essa tarefa? *</label>
+              <div className="assessment-options">
+                <button
+                  className={`assessment-btn ${task.self_assessment === 'Sou bom nisso' ? 'selected' : ''}`}
+                  onClick={() => onTaskChange({ ...task, self_assessment: 'Sou bom nisso' })}
+                >
+                  ✨ Bom nisso
+                </button>
+                <button
+                  className={`assessment-btn ${task.self_assessment === 'Posso melhorar' ? 'selected' : ''}`}
+                  onClick={() => onTaskChange({ ...task, self_assessment: 'Posso melhorar' })}
+                >
+                  📈 Melhorar
+                </button>
+                <button
+                  className={`assessment-btn ${task.self_assessment === 'Sou ruim nisso' ? 'selected' : ''}`}
+                  onClick={() => onTaskChange({ ...task, self_assessment: 'Sou ruim nisso' })}
+                >
+                  ⚠️ Ruim nisso
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '12px', marginTop: '24px' }}>
+              <button className="btn-secondary" style={{ flex: 1 }} onClick={onClose}>
+                Cancelar
+              </button>
+              <button className="btn-primary" style={{ flex: 1 }} onClick={onAdd}>
+                Salvar Tarefa
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ===== COMPONENTE: LOGIN/REGISTRO =====
+    function LoginRegister({ onSuccess }) {
+      const [isLogin, setIsLogin] = useState(true);
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [name, setName] = useState('');
+      const [cpf, setCpf] = useState('');
+      const [loading, setLoading] = useState(false);
+
+      const handleAuth = async () => {
+        if (!email || !password) {
+          showToast('Preencha email e senha', 'error');
+          return;
+        }
+
+        if (!isLogin && (!name || !cpf)) {
+          showToast('Preencha nome e CPF para registrar', 'error');
+          return;
+        }
+
+        setLoading(true);
+
+        try {
+          let result;
+
+          if (isLogin) {
+            result = await supabase.auth.signInWithPassword({ email, password });
+          } else {
+            result = await supabase.auth.signUp({
+              email,
+              password,
+              options: {
+                data: { name, cpf }
+              }
+            });
+          }
+
+          if (result.error) throw result.error;
+
+          showToast(isLogin ? '✅ Login realizado!' : '✅ Registro realizado!', 'success');
+          onSuccess();
+        } catch (error) {
+          showToast(error.message || 'Erro na autenticação', 'error');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div style={{
+          display: 'flex',
+          height: '100vh',
+          background: 'linear-gradient(135deg, var(--primary) 0%, #0d3a7a 100%)',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '20px'
+        }}>
+          <div className="modal" style={{ maxWidth: '400px' }}>
+            <div style={{ textAlign: 'center', marginBottom: '28px' }}>
+              <div style={{ fontSize: '40px', marginBottom: '12px' }}>
+                <i className="ti ti-compass-2" style={{ color: 'var(--primary)' }} />
+              </div>
+              <h1 style={{ margin: '0 0 8px', fontSize: '24px', color: 'var(--text-dark)' }}>
+                Bússola Diária
+              </h1>
+              <p style={{ margin: 0, color: 'var(--text-gray)', fontSize: '14px' }}>
+                Organize sua vida com a Matriz de Eisenhower
+              </p>
+            </div>
+
+            <div style={{ marginBottom: '20px', textAlign: 'center' }}>
+              <button
+                className={isLogin ? 'btn-primary' : 'btn-secondary'}
+                onClick={() => setIsLogin(true)}
+                style={{ marginRight: '8px' }}
+              >
+                Login
+              </button>
+              <button
+                className={!isLogin ? 'btn-primary' : 'btn-secondary'}
+                onClick={() => setIsLogin(false)}
+              >
+                Registrar
+              </button>
+            </div>
+
+            <div className="form-group">
+              <label>Email</label>
+              <input
+                type="email"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                placeholder="seu@email.com"
+              />
+            </div>
+
+            {!isLogin && (
+              <>
+                <div className="form-group">
+                  <label>Nome Completo</label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    placeholder="Seu nome"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>CPF</label>
+                  <input
+                    type="text"
+                    value={cpf}
+                    onChange={e => setCpf(e.target.value.replace(/\D/g, '').replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4'))}
+                    placeholder="000.000.000-00"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="form-group">
+              <label>Senha</label>
+              <input
+                type="password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                placeholder="••••••••"
+              />
+            </div>
+
+            <button
+              className="btn-primary"
+              onClick={handleAuth}
+              disabled={loading}
+              style={{ width: '100%', padding: '12px' }}
+            >
+              {loading ? 'Carregando...' : isLogin ? 'Entrar' : 'Registrar'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ===== RENDERIZAR APP =====
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<BussolaApp />);
+  </script>
+</body>
+</html>
